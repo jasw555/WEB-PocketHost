@@ -72,7 +72,7 @@ export async function runReleaseAll(): Promise<void> {
     const manual = path.join(root, 'manual.md');
     await assertRegularFile(manual, 'manual.md', true);
     console.log('执行源码测试、TypeScript 检查及共用代码打包…');
-    console.log(await run(process.execPath, ['--import', 'tsx', '--test'], root));
+    console.log(await run(process.execPath, ['--import', 'tsx', '--test', 'test/*.test.js'], root));
     await run(process.execPath, [path.join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'], root);
     const ncc = path.join(root, 'node_modules', '@vercel', 'ncc', 'dist', 'ncc', 'cli.js');
     console.log(await run(process.execPath, [ncc, 'build', 'src/index.ts', '-o', 'dist', '--minify'], root));

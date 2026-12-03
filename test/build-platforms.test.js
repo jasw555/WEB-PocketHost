@@ -15,7 +15,9 @@ const { publishBundle } = require('../scripts/build/publishBundle.ts');
 const PLATFORMS = ['windows-x64', 'linux-x64'];
 
 async function fixture(t, layout = 'legacy') {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pockethost-platform-test-'));
+  // Windows 的 TEMP 可能是短路径，目录切换使用规范化后的真实路径。
+  const temporary = await fs.realpath(os.tmpdir());
+  const root = await fs.mkdtemp(path.join(temporary, 'pockethost-platform-test-'));
   t.after(async () => {
     const resolved = await fs.realpath(root);
     assert.equal(path.dirname(resolved), await fs.realpath(os.tmpdir()));
@@ -110,6 +112,20 @@ test('整包切换失败时恢复旧 bin 的程序和配置', async t => {
   assert.equal(await fs.readFile(path.join(root, 'bin', 'config.json'), 'utf8'), 'old-config');
   assert.deepEqual(await fs.readdir(path.join(root, 'releases')), []);
   await assert.rejects(fs.lstat(path.join(root, 'bin', '.pockethost-runtime-lock')), { code: 'ENOENT' });
+});
+
+test('归档目录暂时不可写时，新版可用且完整保留旧版', async t => {
+  const { root, staging } = await fixture(t);
+  const rename = fs.rename;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    if (path.dirname(to) === path.join(root, 'releases')) throw new Error('归档目录被占用');
+    return rename(from, to);
+  });
+  await publishBundle(root, staging);
+  assert.equal(await fs.readFile(path.join(root, 'bin', 'PocketHost'), 'utf8'), 'new-linux-x64');
+  const backups = (await fs.readdir(root)).filter(name => name.startsWith('.release-backup-'));
+  assert.equal(backups.length, 1);
+  assert.equal(await fs.readFile(path.join(root, backups[0], 'app.exe'), 'utf8'), 'old-windows-x64');
 });
 
 for (const directory of ['', ...PLATFORMS]) {

@@ -36,9 +36,9 @@ pnpm start
 
 ## 构建与发布
 
-本机构建输出到 `bin/`。双平台命令需要 7-Zip、系统 tar 和首次下载构建工具的网络连接。Windows 程序就地验证，Linux 程序在 Debian 12 虚拟机内验证。构建报告写入 `build-reports/`。在已有部署目录上重新构建前，请先停止其中运行的实例并保留自己的配置。
+本机构建输出到 `bin/`。双平台命令需要 7-Zip、系统 tar 和首次下载构建工具的网络连接。Windows 程序就地验证，Linux 程序在 Debian 12 虚拟机内验证。构建报告写入 `build-reports/`。在已有部署目录上重新构建前，请先停止其中运行的实例并保留自己的配置。双平台构建会把旧目录移入 `releases/`。如果 Windows 临时阻止归档，终端会给出旧版备份的位置。
 
-GitHub Actions 在推送到 `main` 和提交 PR 时运行检查和测试。发布时更新 `package.json` 的 `version`，提交后推送对应的 Git 标签。例如 `1.0.0` 对应 `v1.0`，`1.0.1` 对应 `v1.0.1`。
+GitHub Actions 会检查每个 PR。推送到 `main` 后，Windows 和 Linux 构建机还会分别运行原生程序并打包。发布时更新 `package.json` 的 `version`，提交后推送对应的 Git 标签。例如 `1.0.0` 对应 `v1.0`，`1.0.1` 对应 `v1.0.1`。
 
 ```sh
 git tag -a v1.0 -m "PocketHost v1.0"

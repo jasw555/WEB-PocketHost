@@ -64,18 +64,26 @@ export async function publishBundle(root: string, staging: string): Promise<void
     await fs.cp(logs, path.join(bundle, 'logs'), { recursive: true, errorOnExist: true, force: false });
     await assertSafeDirectoryTree(path.join(bundle, 'logs'), '迁移日志');
   }
-  // 所有路径均已在项目真实目录内校验；保留整个旧目录，平台子目录日志随之归档。
-  if (hadBin) await fs.rename(bin, archive);
+  // Windows 可能允许同级改名，却拒绝将有打开句柄的目录移到另一个父目录。
+  const backup = path.join(root, `.release-backup-${randomUUID()}`);
+  if (hadBin) await fs.rename(bin, backup);
   try {
     await fs.rename(bundle, bin);
   } catch (publishError) {
     if (hadBin) {
-      try { await fs.rename(archive, bin); }
+      try { await fs.rename(backup, bin); }
       catch (restoreError) {
-        throw new AggregateError([publishError, restoreError], `发布及恢复失败，旧 bin 完整保留在：${archive}`);
+        throw new AggregateError([publishError, restoreError], `发布及恢复失败，旧 bin 位于 ${backup}`);
       }
     }
     throw publishError;
   }
-  if (hadBin) console.log(`上一版 bin 已完整归档：${archive}`);
+  if (hadBin) {
+    try {
+      await fs.rename(backup, archive);
+      console.log(`上一版 bin 已归档：${archive}`);
+    } catch (error: unknown) {
+      console.warn(`新版已发布，旧版保存在 ${backup}。移动到归档目录失败：${String(error)}`);
+    }
+  }
 }

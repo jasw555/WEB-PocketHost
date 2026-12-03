@@ -15,7 +15,7 @@
     "cert:generate": "tsx scripts/generate-cert.ts",
     "cert:renew": "tsx scripts/generate-cert.ts --force",
     "check": "tsc --noEmit",
-    "test": "node --import tsx --test",
+    "test": "node --import tsx --test \"test/*.test.js\"",
     "bundle": "pnpm run check && ncc build src/index.ts -o dist --minify",
     "sea:blob": "node --experimental-sea-config sea-config.json",
     "release": "tsx scripts/releaseAll.ts",
