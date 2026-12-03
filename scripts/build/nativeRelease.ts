@@ -1,7 +1,7 @@
 /** 在当前平台构建并实测可执行文件，成功后替换 bin 目录。 */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { assertProjectRoot, assertDirectChild, assertPublishTarget, assertRegularFile, assertSafeDirectoryTree, optionalDirectoryExists, readValidatedReleaseConfig, assertConfigResources, STAGING_PREFIX, assertStagingLayout, cleanupBuildIntermediates, removeManagedDirectory } from './artifacts';
+import { assertProjectRoot, assertDirectChild, assertPublishTarget, assertRegularFile, assertSafeDirectoryTree, copyCertificateTool, readValidatedReleaseConfig, assertConfigResources, STAGING_PREFIX, assertStagingLayout, cleanupBuildIntermediates, removeManagedDirectory } from './artifacts';
 import { acquireReleasePortLock, copyExistingLogs, publishStagingDirectory, type ReleasePortLock } from './publishNative';
 import { runPostject, calculateSha256 } from './sea';
 import { runSeaSmokeTest } from './smoke';
@@ -60,13 +60,11 @@ export async function runRelease(): Promise<void> {
   await assertRegularFile(blobPath, "sea-prep.blob", true);
 
   const validatedConfig = readValidatedReleaseConfig(projectRoot);
-  const hasSsl = validatedConfig.https && await optionalDirectoryExists(sslDirectory, "ssl 目录");
   await assertConfigResources(
     validatedConfig,
     projectRoot,
     webDirectory,
     sslDirectory,
-    hasSsl,
   );
   console.log(`config.json 预检通过（WebSocket 路径：${validatedConfig.wsPath}）`);
 
@@ -107,13 +105,7 @@ export async function runRelease(): Promise<void> {
       errorOnExist: true,
     });
 
-    if (hasSsl) {
-      await fsp.cp(sslDirectory, path.join(stagingDirectory, "ssl"), {
-        recursive: true,
-        force: false,
-        errorOnExist: true,
-      });
-    }
+    await copyCertificateTool(sslDirectory, stagingDirectory);
 
     await runSeaSmokeTest(stagedExecutable, validatedConfig);
     await fsp.writeFile(path.join(stagingDirectory, 'build-info.json'), JSON.stringify({
@@ -126,7 +118,7 @@ export async function runRelease(): Promise<void> {
         smokeTest: 'passed',
       }],
     }, null, 2) + '\n');
-    await assertStagingLayout(stagingDirectory, executableName, hasSsl, false);
+    await assertStagingLayout(stagingDirectory, executableName, false);
     const sha256 = await calculateSha256(stagedExecutable);
 
     releasePortLock = await acquireReleasePortLock(
@@ -145,7 +137,7 @@ export async function runRelease(): Promise<void> {
       binDirectory,
       stagingDirectory,
     );
-    await assertStagingLayout(stagingDirectory, executableName, hasSsl, hasLogs);
+    await assertStagingLayout(stagingDirectory, executableName, hasLogs);
     releasePortLock.assertHeld();
 
     // 带备份/恢复保护地提交目录切换；端口持续占用到新 bin 完全生效。

@@ -53,7 +53,7 @@ jobs:
         if: github.ref_type == 'tag'
         with:
           name: PocketHost-${{ matrix.platform }}
-          path: artifacts/PocketHost-*
+          path: artifacts/${{ github.ref_name }}/PocketHost-*
           if-no-files-found: error
           compression-level: 0
 

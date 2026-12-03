@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as net from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { assertProjectRoot, assertDirectChild, assertPublishTarget, assertSafeDirectoryTree, assertManagedTemporaryDirectory, optionalDirectoryExists, removeManagedDirectory, STAGING_PREFIX, BACKUP_PREFIX, isErrnoException, isMissing, errorMessage } from './artifacts';
+import { assertProjectRoot, assertDirectChild, assertPublishTarget, assertSafeDirectoryTree, assertManagedTemporaryDirectory, ensureLocalDirectory, optionalDirectoryExists, removeManagedDirectory, CERTIFICATE_TOOL, STAGING_PREFIX, BACKUP_PREFIX, isErrnoException, isMissing, errorMessage } from './artifacts';
 const fsp = fs.promises;
 
 /**
@@ -226,10 +226,19 @@ export async function publishStagingDirectory(
   if (oldBinMoved) {
     // 新 bin 已经生效，旧备份清理失败只告警，不回滚一个已验证成功的版本。
     try {
-      await removeManagedDirectory(projectRoot, backupDirectory, BACKUP_PREFIX);
+      const ssl = path.join(backupDirectory, 'ssl');
+      if (await optionalDirectoryExists(ssl, '旧 ssl 目录') &&
+          (await fsp.readdir(ssl)).some(name => name !== CERTIFICATE_TOOL)) {
+        const deployments = await ensureLocalDirectory(projectRoot, 'history/deployments');
+        const archive = path.join(deployments, `native-${randomUUID()}`);
+        await fsp.rename(backupDirectory, archive);
+        console.log(`含自有 TLS 文件的上一版部署已归档：${archive}`);
+      } else {
+        await removeManagedDirectory(projectRoot, backupDirectory, BACKUP_PREFIX);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.warn(`警告：新 bin 已发布，但旧备份清理失败：${message}`);
+      console.warn(`新 bin 已发布，旧备份仍在 ${backupDirectory}：${message}`);
     }
   }
 }

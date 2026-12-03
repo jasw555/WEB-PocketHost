@@ -45,14 +45,15 @@ export function checksumFor(manifest: string, filename: string): string {
   return digest.toLowerCase();
 }
 
+const RANGE_SIZE = 1_048_576;
+
 /**
  * 已知总大小的大文件采用 1 MiB 分块、最多 4 个并发请求，每块最多尝试 6 次。
  * .parts 中长度正确的分块供重试复用；分块长度正确不等于内容可信，拼接后仍需摘要校验。
  */
 async function downloadRanges(url: string, size: number, target: string): Promise<Buffer> {
   // 大型工具包按固定区间并发下载；每段长度与最终官方摘要都必须匹配。
-  const span = 1_048_576;
-  const count = Math.ceil(size / span);
+  const count = Math.ceil(size / RANGE_SIZE);
   const pieces: Buffer[] = new Array<Buffer>(count);
   const parts = `${target}.parts`;
   await fs.mkdir(parts, { recursive: true });
@@ -61,8 +62,8 @@ async function downloadRanges(url: string, size: number, target: string): Promis
   await Promise.all(Array.from({ length: Math.min(4, count) }, async (): Promise<void> => {
     while (next < count) {
       const index = next++;
-      const start = index * span;
-      const end = Math.min(size - 1, start + span - 1);
+      const start = index * RANGE_SIZE;
+      const end = Math.min(size - 1, start + RANGE_SIZE - 1);
       const part = path.join(parts, `${index}.part`);
       const cached = await fs.readFile(part).catch((): undefined => undefined);
       if (cached?.length === end - start + 1) { pieces[index] = cached; completed++; continue; }
@@ -114,6 +115,19 @@ export async function download(url: string, target: string, expected?: string, a
     }
     if (expected && await hashFile(temporary, algorithm) !== expected) throw new Error(`下载文件校验失败：${url}`);
     await fs.rename(temporary, target);
+    if (size && expected) {
+      const parts = `${target}.parts`;
+      try {
+        if ((await fs.lstat(parts)).isDirectory()) {
+          for (let index = 0; index < Math.ceil(size / RANGE_SIZE); index++) {
+            await fs.rm(path.join(parts, `${index}.part`), { force: true });
+          }
+          await fs.rmdir(parts);
+        }
+      } catch (error: unknown) {
+        console.warn(`下载已校验，分片未完全清理：${parts}（${String(error)}）`);
+      }
+    }
   } finally { await fs.rm(temporary, { force: true }); }
 }
 
@@ -136,7 +150,7 @@ export async function removeBuildDirectory(root: string, directory: string): Pro
 }
 
 /** 获取与构建机 Node 完全同版本的 Linux x64 程序，官方归档校验通过后只提取 node。 */
-export async function linuxRuntime(cache: string): Promise<string> {
+export async function linuxRuntime(cache: string, work: string): Promise<string> {
   const version = process.version;
   const filename = `node-${version}-linux-x64.tar.gz`;
   const manifest = path.join(cache, `${version}-SHASUMS256.txt`);
@@ -146,6 +160,6 @@ export async function linuxRuntime(cache: string): Promise<string> {
   const archive = path.join(cache, filename);
   await download(`${base}/${filename}`, archive, checksum);
   // 只提取已校验归档中的指定文件，不展开任意路径或链接。
-  await run('tar', ['-xzf', archive, '-C', cache, `node-${version}-linux-x64/bin/node`], cache);
-  return path.join(cache, `node-${version}-linux-x64`, 'bin', 'node');
+  await run('tar', ['-xzf', archive, '-C', work, `node-${version}-linux-x64/bin/node`], work);
+  return path.join(work, `node-${version}-linux-x64`, 'bin', 'node');
 }

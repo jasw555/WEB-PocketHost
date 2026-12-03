@@ -43,14 +43,14 @@ async function sevenZip(): Promise<string> {
  * 准备验证工具缓存：下载固定摘要的 QEMU、Debian 启动文件和 Node 所需的额外系统库。
  * QEMU 安装包只解压指定文件，不运行安装程序；若上游内容变化，摘要失败会中止构建。
  */
-async function prepareVm(cache: string): Promise<{ qemu: string; kernel: string; initrd: string; libraries: InitramfsEntry[] }> {
+async function prepareVm(cache: string, work: string): Promise<{ qemu: string; kernel: string; initrd: string; libraries: InitramfsEntry[] }> {
   const downloads = path.join(cache, 'downloads');
   const installer = path.join(downloads, 'qemu.exe');
   const kernel = path.join(downloads, 'linux');
   const initrd = path.join(downloads, 'initrd.gz');
   await download('https://qemu.weilnetz.de/w64/qemu-w64-setup-20260811.exe', installer,
     '5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543', 'sha512', 206615928);
-  const qemuRoot = path.join(cache, 'qemu');
+  const qemuRoot = path.join(work, 'qemu');
   await fs.mkdir(qemuRoot, { recursive: true });
   await run(await sevenZip(), ['x', installer, `-o${qemuRoot}`, '-y', 'qemu-system-x86_64.exe', '*.dll', 'share/*'], cache);
   const debian = 'https://deb.debian.org/debian';
@@ -65,7 +65,7 @@ async function prepareVm(cache: string): Promise<{ qemu: string; kernel: string;
   for (const pkg of packages) {
     const archive = path.join(downloads, `${pkg.name}.deb`);
     await download(`${debian}/pool/main/g/gcc-12/${pkg.name}_12.2.0-14+deb12u1_amd64.deb`, archive, pkg.sha);
-    const unpacked = path.join(cache, pkg.name);
+    const unpacked = path.join(work, pkg.name);
     await fs.mkdir(unpacked, { recursive: true });
     await run('tar', ['-xf', archive, '-C', unpacked, 'data.tar.xz'], cache);
     await run('tar', ['-xf', path.join(unpacked, 'data.tar.xz'), '-C', unpacked, `./${pkg.source}`], cache);
@@ -76,15 +76,15 @@ async function prepareVm(cache: string): Promise<{ qemu: string; kernel: string;
 
 /**
  * 组装测试镜像、启动虚拟机并检查本次测试的唯一成功标记。
- * @param cache 可复用的下载/解压缓存目录。
- * @param work 当前构建工作目录，保存临时内存镜像与 linux-smoke.log。
+ * @param cache 保存已下载的安装包、内核和内存盘。
+ * @param work 当前构建工作目录，用于解压工具、生成镜像并记录启动日志。
  * @param runtime Linux Node，用于执行测试脚本；被测 PocketHost 自身不依赖这个 Node。
  * @param executable 注入完成的 Linux SEA 程序。
  * @param probe ncc 打包后的独立测试脚本，与 Windows 复用同一套冒烟逻辑。
  * @param config 序列化后的隔离测试配置，不是要覆盖到 bin 的部署配置。
  */
 export async function runLinuxSmoke(cache: string, work: string, runtime: string, executable: string, probe: string, config: string): Promise<void> {
-  const vm = await prepareVm(cache);
+  const vm = await prepareVm(cache, work);
   const nonce = randomUUID();
   // init 先挂载最小运行环境，再执行 probe；将其退出码写入串口后关闭虚拟机。
   const init = `#!/bin/sh

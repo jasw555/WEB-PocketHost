@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const releaseModule = require('../scripts/release.ts');
+const { publishStagingDirectory } = require('../scripts/build/publishNative.ts');
 const { assertRegularFile, assertStagingLayout } = require('../scripts/build/artifacts.ts');
 const http = require('node:http');
 const { once } = require('node:events');
@@ -81,13 +82,33 @@ test('原生包必须包含非空手册，缺少说明时布局校验拒绝交�
   await fs.writeFile(path.join(stagingDirectory, 'PocketHost.exe'), 'fixture');
   await fs.writeFile(path.join(stagingDirectory, 'build-info.json'), '{}');
   await fs.writeFile(path.join(stagingDirectory, 'config.json'), '{}');
-  await assert.rejects(assertStagingLayout(stagingDirectory, 'PocketHost.exe', false, false), /缺少产物：manual\.md/);
+  await fs.mkdir(path.join(stagingDirectory, 'ssl'));
+  await fs.writeFile(path.join(stagingDirectory, 'ssl', '生成测试证书.exe'), 'fixture');
+  await assert.rejects(assertStagingLayout(stagingDirectory, 'PocketHost.exe', false), /缺少产物：manual\.md/);
   const manual = path.join(stagingDirectory, 'manual.md');
   await fs.writeFile(manual, '');
   await assert.rejects(assertRegularFile(manual, 'manual.md', true), /manual\.md不能为空/);
   await fs.writeFile(manual, '# 使用说明\n', 'utf8');
   await assertRegularFile(manual, 'manual.md', true);
-  await assertStagingLayout(stagingDirectory, 'PocketHost.exe', false, false);
+  await assertStagingLayout(stagingDirectory, 'PocketHost.exe', false);
+  await fs.writeFile(path.join(stagingDirectory, 'ssl', 'key.pem'), '本地测试数据');
+  await assert.rejects(assertStagingLayout(stagingDirectory, 'PocketHost.exe', false), /ssl 目录只能包含/);
+});
+
+test('原生包更新时将已有部署证书归档到本地历史', async t => {
+  const { projectRoot, binDirectory, stagingDirectory } = await createReleaseTree(t);
+  const tool = '生成测试证书.exe';
+  for (const dir of [binDirectory, stagingDirectory]) {
+    await fs.mkdir(path.join(dir, 'ssl'));
+    await fs.writeFile(path.join(dir, 'ssl', tool), 'fixture');
+  }
+  await fs.writeFile(path.join(binDirectory, 'ssl', 'key.pem'), '本地测试数据');
+  await publishStagingDirectory(projectRoot, stagingDirectory, binDirectory);
+  assert.deepEqual(await fs.readdir(path.join(binDirectory, 'ssl')), [tool]);
+  const deployments = path.join(projectRoot, '.local/history/deployments');
+  const archived = await fs.readdir(deployments);
+  assert.equal(archived.length, 1);
+  assert.equal(await fs.readFile(path.join(deployments, archived[0], 'ssl/key.pem'), 'utf8'), '本地测试数据');
 });
 
 function listen(server, port) {

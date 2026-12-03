@@ -9,10 +9,10 @@
 | `config.json` | 监听地址、站点目录、代理和 WebSocket 设置，重启时读取 |
 | `web/` | 自己的站点文件，入口是 `index.html`。初次解压时目录为空 |
 | `build-info.json` | 程序版本、构建所用的 Node.js 版本和平台检查结果 |
-| `ssl/` | 启用 HTTPS 时在部署机器上放置证书和私钥 |
+| `ssl/` | 初次解压时只有 `生成测试证书.exe`。启用 HTTPS 时，证书和私钥也放在这里 |
 | `logs/` | 服务首次启动时创建，进程需要写入权限 |
 
-发布页上的 `SHA256SUMS.txt` 用于校验下载的压缩包。在 Windows 可用 `Get-FileHash .\PocketHost-v1.0-windows-x64.zip -Algorithm SHA256`。在 Linux 将清单和下载包放在同一目录，运行 `sha256sum --ignore-missing -c SHA256SUMS.txt`。升级时先停服务，解压新包到独立目录，再迁移自己的配置、站点、证书和需要保留的日志。
+发布页上的 `SHA256SUMS.txt` 用于校验下载的压缩包。在 Windows 可用 `Get-FileHash .\PocketHost-v1.0.1-windows-x64.zip -Algorithm SHA256`。在 Linux 将清单和下载包放在同一目录，运行 `sha256sum --ignore-missing -c SHA256SUMS.txt`。升级时先停服务，解压新包到独立目录，再迁移自己的配置、站点、证书和需要保留的日志。
 
 ## 配置
 
@@ -50,7 +50,14 @@
 | `heartbeatInterval`、`heartbeatTimeout` | 位于 `websocket` 对象，单位为毫秒。服务默认每 30 秒检查连接，发起心跳后等候响应 10 秒 |
 | `maxPayload`、`maxBufferedAmount` | 位于 `websocket` 对象，单位为字节。单条入站消息上限默认 16 MiB，目标连接的发送缓存超过默认 8 MiB 时终止慢连接 |
 
-本机开发可运行 `pnpm run cert:generate` 生成 localhost 证书，显式替换旧证书使用 `pnpm run cert:renew`。部署时使用该机器自己的证书和私钥。
+### 本机测试 HTTPS
+
+1. 在 Windows 上双击 `ssl/生成测试证书.exe`（使用 .NET Framework 4.8）。工具在自身目录生成 `cert.pem` 和 `key.pem`。其中任一文件已存在时，工具会提示并保留原文件。
+2. 将 `config.json` 中的 `https` 改为 `true`，重启 PocketHost，然后访问 `https://localhost:8080/`。WebSocket 地址为 `wss://localhost:8080/ws`。
+
+这张自签名证书有效期为 365 天，适用于 `localhost`、`127.0.0.1` 和 `::1`。客户端需要信任该证书。局域网和正式部署请使用与访问域名或 IP 匹配的证书。
+
+Linux 部署可将自己的 PEM 证书和私钥放入 `ssl/`。从源码开发时，也可以使用 OpenSSL 和 `pnpm run cert:generate` 生成本机测试证书，需要替换时运行 `pnpm run cert:renew`。
 
 ## 静态站点与 HTTP 代理
 

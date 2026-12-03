@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { X509Certificate, createPrivateKey, createPublicKey } = require('node:crypto');
 const { generateCertificate } = require('../scripts/generate-cert.ts');
 
@@ -19,6 +20,35 @@ function createFixture(t) {
   });
   return directory;
 }
+
+test('Windows 证书工具在自身目录生成匹配的证书和私钥，保留已有文件', { skip: process.platform !== 'win32' }, t => {
+  const directory = createFixture(t);
+  const ssl = path.join(directory, '测试 部署', 'ssl');
+  fs.mkdirSync(ssl, { recursive: true });
+  const name = '生成测试证书.exe';
+  const tool = path.join(ssl, name);
+  fs.copyFileSync(path.resolve(__dirname, '../ssl', name), tool);
+  const run = () => spawnSync(tool, [], { cwd: directory, encoding: 'utf8', windowsHide: true, timeout: 15000 });
+
+  const first = run();
+  assert.equal(first.status, 0, first.error?.message ?? first.stderr);
+  assert.deepEqual(fs.readdirSync(ssl).sort(), ['cert.pem', 'key.pem', name].sort());
+  assert.deepEqual(fs.readdirSync(directory), ['测试 部署']);
+  const cert = new X509Certificate(fs.readFileSync(path.join(ssl, 'cert.pem')));
+  const keyFile = path.join(ssl, 'key.pem');
+  const key = createPrivateKey(fs.readFileSync(keyFile));
+  assert.ok(cert.checkPrivateKey(key));
+  assert.ok(cert.verify(cert.publicKey));
+  assert.equal(cert.checkHost('localhost'), 'localhost');
+  for (const ip of ['127.0.0.1', '::1']) assert.equal(cert.checkIP(ip), ip);
+  assert.ok(cert.keyUsage.includes('1.3.6.1.5.5.7.3.1'));
+  assert.equal(run().status, 1);
+  assert.equal(new X509Certificate(fs.readFileSync(path.join(ssl, 'cert.pem'))).fingerprint256, cert.fingerprint256);
+  fs.unlinkSync(path.join(ssl, 'cert.pem'));
+  assert.equal(run().status, 1);
+  assert.ok(cert.checkPrivateKey(createPrivateKey(fs.readFileSync(keyFile))));
+  assert.deepEqual(fs.readdirSync(ssl).sort(), ['key.pem', name].sort());
+});
 
 test('生成匹配的证书对，默认拒绝覆盖且成功后清理暂存目录', async (t) => {
   const directory = createFixture(t);

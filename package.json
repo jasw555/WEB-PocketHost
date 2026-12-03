@@ -1,7 +1,7 @@
 {
   "name": "pockethost",
   "productName": "PocketHost",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "在同一端口托管静态站点、HTTP 反向代理和 WebSocket 消息服务。",
   "repository": "github:jasw555/WEB-PocketHost",
   "packageManager": "pnpm@11.25.0",
@@ -17,7 +17,7 @@
     "check": "tsc --noEmit",
     "test": "node --import tsx --test \"test/*.test.js\"",
     "bundle": "pnpm run check && ncc build src/index.ts -o dist --minify",
-    "sea:blob": "node --experimental-sea-config sea-config.json",
+    "sea:blob": "node --experimental-sea-config scripts/build/sea-config.json",
     "release": "tsx scripts/releaseAll.ts",
     "release:native": "pnpm test && pnpm run bundle && pnpm run sea:blob && tsx scripts/release.ts"
   },

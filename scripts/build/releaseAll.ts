@@ -1,7 +1,7 @@
 /** 从一份 bundle 构建 Windows 和 Linux x64 程序，两端实测通过后切换 bin。 */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { assertConfigResources, assertRegularFile, assertSafeDirectoryTree, cleanupBuildIntermediates, errorMessage, readValidatedReleaseConfig } from './artifacts';
+import { assertConfigResources, assertRegularFile, assertSafeDirectoryTree, cleanupBuildIntermediates, copyCertificateTool, ensureLocalDirectory, errorMessage, readValidatedReleaseConfig } from './artifacts';
 import { createSeaSmokeConfig, runSeaSmokeTest } from './smoke';
 import { runPostject } from './sea';
 import { hashFile, linuxRuntime, removeBuildDirectory, run } from './buildTools';
@@ -80,17 +80,11 @@ export async function runReleaseAll(): Promise<void> {
     // 部署配置和资源先校验；跨平台可执行文件共用同一份 config/web/ssl。
     const web = path.join(root, 'web');
     const ssl = path.join(root, 'ssl');
-    const hasSsl = config.https && await fs.lstat(ssl).then((): boolean => true, (error: unknown): boolean => {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
-      throw error;
-    });
     await assertSafeDirectoryTree(web, 'web 目录');
-    if (hasSsl) await assertSafeDirectoryTree(ssl, 'ssl 目录');
-    await assertConfigResources(config, root, web, ssl, hasSsl);
-    const cache = path.join(root, '.cache', 'pockethost-build');
-    await fs.mkdir(cache, { recursive: true });
+    await assertConfigResources(config, root, web, ssl);
+    const cache = await ensureLocalDirectory(root, 'cache');
     staging = await fs.mkdtemp(path.join(root, '.release-multi-'));
-    const linuxNode = await linuxRuntime(cache);
+    const linuxNode = await linuxRuntime(cache, staging);
     // Linux Node 版本跟随当前 Windows Node。跨平台复用 blob 时关闭平台相关代码缓存和快照。
     const blob = path.join(staging, 'sea.blob');
     const seaConfig = path.join(staging, 'sea.json');
@@ -110,7 +104,7 @@ export async function runReleaseAll(): Promise<void> {
     await fs.copyFile(path.join(root, 'config.json'), path.join(destination, 'config.json'));
     await fs.copyFile(manual, path.join(destination, 'manual.md'));
     await fs.cp(web, path.join(destination, 'web'), { recursive: true, force: false, errorOnExist: true });
-    if (hasSsl) await fs.cp(ssl, path.join(destination, 'ssl'), { recursive: true, force: false, errorOnExist: true });
+    await copyCertificateTool(ssl, destination);
     const windowsExecutable = executables.get('windows-x64');
     const linuxExecutable = executables.get('linux-x64');
     if (!windowsExecutable || !linuxExecutable) throw new Error('平台产物不完整');
@@ -118,11 +112,10 @@ export async function runReleaseAll(): Promise<void> {
     const probeDirectory = path.join(staging, 'probe');
     await run(process.execPath, [ncc, 'build', path.join(root, 'scripts', 'smoke.ts'), '-o', probeDirectory, '--minify'], root);
     await runLinuxSmoke(cache, staging, linuxNode, linuxExecutable, path.join(probeDirectory, 'index.js'), JSON.stringify(createSeaSmokeConfig(config)));
-    const verification = path.join(root, 'build-reports');
-    await fs.mkdir(verification, { recursive: true });
+    const reports = await ensureLocalDirectory(root, 'reports');
     const stamp = new Date().toISOString();
     // 只有两端实测成功才写入 passed；测试日志另外留在项目验证目录中。
-    await fs.copyFile(path.join(staging, 'linux-smoke.log'), path.join(verification, `linux-${stamp.replace(/[:.]/gu, '-')}.log`));
+    await fs.copyFile(path.join(staging, 'linux-smoke.log'), path.join(reports, `linux-${stamp.replace(/[:.]/gu, '-')}.log`));
     await fs.writeFile(path.join(destination, 'build-info.json'), JSON.stringify({
       version: RELEASE_TAG,
       node: process.version,

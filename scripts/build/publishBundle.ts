@@ -6,19 +6,12 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { assertRegularFile, assertSafeDirectoryTree } from './artifacts';
+import { assertPackagedSsl, assertRegularFile, assertSafeDirectoryTree, ensureLocalDirectory } from './artifacts';
 import { BUILD_TARGETS } from './targets';
 
 async function exists(file: string): Promise<boolean> {
   try { await fs.lstat(file); return true; }
   catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false; throw error; }
-}
-
-/** 不存在时创建，已存在时拒绝文件或链接，避免归档目标被重定向到项目外。 */
-async function directory(directoryPath: string): Promise<void> {
-  if (!await exists(directoryPath)) await fs.mkdir(directoryPath);
-  const stat = await fs.lstat(directoryPath);
-  if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`发布路径必须是普通目录：${directoryPath}`);
 }
 
 /**
@@ -34,7 +27,7 @@ async function assertBundle(bundle: string): Promise<void> {
   }
   for (const name of files) await assertRegularFile(path.join(bundle, name), name, true);
   await assertSafeDirectoryTree(path.join(bundle, 'web'), 'web 资源');
-  if (await exists(path.join(bundle, 'ssl'))) await assertSafeDirectoryTree(path.join(bundle, 'ssl'), 'ssl 资源');
+  await assertPackagedSsl(path.join(bundle, 'ssl'));
 }
 
 /**
@@ -54,9 +47,8 @@ export async function publishBundle(root: string, staging: string): Promise<void
   const bin = path.join(root, 'bin');
   const hadBin = await exists(bin);
   if (hadBin) await assertSafeDirectoryTree(bin, '旧 bin');
-  const releases = path.join(root, 'releases');
-  await directory(releases);
-  const archive = path.join(releases, `multi-${new Date().toISOString().replace(/[:.]/gu, '-')}-${randomUUID().slice(0, 8)}`);
+  const deployments = await ensureLocalDirectory(root, 'history/deployments');
+  const archive = path.join(deployments, `multi-${new Date().toISOString().replace(/[:.]/gu, '-')}-${randomUUID().slice(0, 8)}`);
   const logs = path.join(bin, 'logs');
   // 只延续共享根日志；旧平台子目录可能有同名文件，留在完整归档中以免覆盖。
   if (await exists(logs)) {

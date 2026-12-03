@@ -5,6 +5,26 @@ import * as os from 'node:os';
 import { readConfig, type PocketHostConfig } from '../../src/config';
 const fsp = fs.promises;
 
+export const CERTIFICATE_TOOL = '生成测试证书.exe';
+
+export async function copyCertificateTool(ssl: string, destination: string): Promise<void> {
+  if (!(await fsp.lstat(ssl)).isDirectory()) throw new Error(`ssl 必须是普通目录：${ssl}`);
+  const tool = path.join(ssl, CERTIFICATE_TOOL);
+  await assertRegularFile(tool, CERTIFICATE_TOOL, true);
+  const target = path.join(destination, 'ssl');
+  await fsp.mkdir(target);
+  await fsp.copyFile(tool, path.join(target, CERTIFICATE_TOOL), fs.constants.COPYFILE_EXCL);
+}
+
+export async function assertPackagedSsl(directory: string): Promise<void> {
+  if (!(await fsp.lstat(directory)).isDirectory()) throw new Error(`ssl 必须是普通目录：${directory}`);
+  const entries = await fsp.readdir(directory);
+  if (entries.length !== 1 || entries[0] !== CERTIFICATE_TOOL) {
+    throw new Error(`发行包的 ssl 目录只能包含 ${CERTIFICATE_TOOL}`);
+  }
+  await assertRegularFile(path.join(directory, CERTIFICATE_TOOL), CERTIFICATE_TOOL, true);
+}
+
 // 暂存、备份和冒烟目录都带专用前缀，后续删除前会再次校验前缀与父目录。
 export const STAGING_PREFIX = ".release-staging-";
 
@@ -78,6 +98,26 @@ export function isErrnoException(error: unknown): error is NodeJS.ErrnoException
   return typeof error === "object" && error !== null && "code" in error;
 }
 
+export async function ensureLocalDirectory(
+  projectRoot: string,
+  subdirectory: 'cache' | 'reports' | 'history/deployments',
+): Promise<string> {
+  let directory = projectRoot;
+  // 逐级检查已有目录，避免缓存、报告或部署备份经由链接写到项目外。
+  for (const name of ['.local', ...subdirectory.split('/')]) {
+    directory = path.join(directory, name);
+    try {
+      await fsp.mkdir(directory);
+    } catch (error: unknown) {
+      if (!isErrnoException(error) || error.code !== 'EEXIST') throw error;
+      if (!(await fsp.lstat(directory)).isDirectory()) {
+        throw new Error(`本地构建路径必须是普通目录：${directory}`);
+      }
+    }
+  }
+  return directory;
+}
+
 /** 只把 ENOENT 视为缺失；权限错误或其他 I/O 错误必须继续向上报告。 */
 export function isMissing(error: unknown): boolean {
   return isErrnoException(error) && error.code === "ENOENT";
@@ -128,13 +168,12 @@ export function readValidatedReleaseConfig(projectRoot: string): PocketHostConfi
   }
 }
 
-/** 检查启用功能所引用的资源确实属于会复制到 bin 的目录，避免只在开发机上可用。 */
+/** 校验站点资源与 TLS 路径。ssl 中的证书由用户在部署后生成或放入。 */
 export async function assertConfigResources(
   config: PocketHostConfig,
   projectRoot: string,
   webDirectory: string,
   sslDirectory: string,
-  hasSsl: boolean,
 ): Promise<void> {
   /** 配置中启用的资源必须包含在部署目录中。 */
   if (config.enableWeb) {
@@ -157,11 +196,14 @@ export async function assertConfigResources(
   ];
   for (const field of certificateFields) {
     const configuredFile = resolveDeploymentPath(projectRoot, config[field], `config.${field}`);
-    const willBePublished =
-      isPathInside(webDirectory, configuredFile) ||
-      (hasSsl && isPathInside(sslDirectory, configuredFile));
-    if (!willBePublished) {
-      throw new Error(`config.${field} 不会被复制到 bin：${config[field]}`);
+    if (isPathInside(sslDirectory, configuredFile)) {
+      if (configuredFile === sslDirectory || path.relative(sslDirectory, configuredFile).toLowerCase() === CERTIFICATE_TOOL.toLowerCase()) {
+        throw new Error(`config.${field} 必须指向证书或私钥文件：${config[field]}`);
+      }
+      continue;
+    }
+    if (field !== 'certPath' || !isPathInside(webDirectory, configuredFile)) {
+      throw new Error(`config.${field} 必须指向部署目录内的 TLS 文件：${config[field]}`);
     }
     await assertRegularFile(configuredFile, `config.${field}`, true);
   }
@@ -269,7 +311,6 @@ export async function assertPublishTarget(binDirectory: string): Promise<void> {
 export async function assertStagingLayout(
   stagingDirectory: string,
   executableName: string,
-  hasSsl: boolean,
   hasLogs: boolean,
 ): Promise<void> {
   // 最终 bin 根层级是白名单；logs 只在上一版确有历史日志时作为可选项出现。
@@ -279,7 +320,7 @@ export async function assertStagingLayout(
     "manual.md",
     "build-info.json",
     "web",
-    ...(hasSsl ? ["ssl"] : []),
+    "ssl",
     ...(hasLogs ? ["logs"] : []),
   ]);
   const entries = await fsp.readdir(stagingDirectory, { withFileTypes: true });
@@ -293,9 +334,10 @@ export async function assertStagingLayout(
   if (expectedEntries.size > 0) {
     throw new Error(`暂存目录缺少产物：${[...expectedEntries].join(", ")}`);
   }
+  await assertPackagedSsl(path.join(stagingDirectory, 'ssl'));
 }
 
-/** 仅删除项目内带专用前缀的暂存目录或原生流程临时备份，不操作 releases 中的持久归档。 */
+/** 清理项目根目录下带专用前缀的发布暂存目录或临时备份。 */
 export async function removeManagedDirectory(
   projectRoot: string,
   directoryPath: string,

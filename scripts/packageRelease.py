@@ -12,11 +12,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "artifacts"
 PLATFORMS = {"windows-x64": "PocketHost.exe", "linux-x64": "PocketHost"}
+CERTIFICATE_TOOL = "生成测试证书.exe"
 
 
 def release_files(source: Path, executable: str) -> list[Path]:
     web = source / "web"
-    files = [source / executable, source / "config.json", source / "manual.md", source / "build-info.json"]
+    ssl = source / "ssl"
+    if not ssl.is_dir() or ssl.resolve() != ssl:
+        raise ValueError("发布包缺少普通 ssl 目录")
+    files = [source / executable, source / "config.json", source / "manual.md", source / "build-info.json",
+             ssl / CERTIFICATE_TOOL]
     if not web.is_dir() or web.is_symlink():
         raise ValueError("发布包缺少 web 目录")
     if json.loads((source / "config.json").read_text(encoding="utf-8-sig")).get("https"):
@@ -24,7 +29,7 @@ def release_files(source: Path, executable: str) -> list[Path]:
     for entry in files:
         if entry.is_symlink() or not entry.is_file() or not entry.stat().st_size:
             raise ValueError(f"发布文件缺失或无效：{entry}")
-    files.append(web)
+    files.extend([ssl, web])
     for entry in sorted(web.rglob("*")):
         if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
             raise ValueError(f"静态资源必须是普通文件或目录：{entry}")
@@ -76,8 +81,9 @@ def main() -> None:
     if not targets:
         parser.error("构建信息中没有通过检查的平台")
 
-    OUTPUT.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=OUTPUT) as temporary:
+    output = OUTPUT / tag
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as temporary:
         staging = Path(temporary)
         checksums = []
         for target in sorted(targets):
@@ -91,7 +97,7 @@ def main() -> None:
                 checksums.append(f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {archive.name}")
         (staging / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="ascii", newline="\n")
         for entry in staging.iterdir():
-            print(entry.replace(OUTPUT / entry.name))
+            print(entry.replace(output / entry.name))
 
 
 if __name__ == "__main__":

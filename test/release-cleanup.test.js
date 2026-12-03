@@ -20,15 +20,16 @@ async function fixture(t, options = {}) {
     await fs.rm(resolved, { recursive: true, force: true });
   });
   const preserved = {
-    'releases/history/previous.exe': '历史归档',
-    '.cache/pockethost-build/validated-cache.bin': '可复用缓存',
-    'build-reports/previous.log': '已有验证记录',
+    '.local/history/deployments/previous/previous.exe': '历史归档',
+    '.local/cache/validated-cache.bin': '可复用缓存',
+    '.local/reports/previous.log': '已有验证记录',
     '.release-multi-history/failure.txt': '历史双平台失败现场',
     '.release-staging-history/failure.txt': '历史原生失败现场',
   };
   for (const [relative, content] of Object.entries({
     ...preserved, 'manual.md': '# 测试手册\n', 'config.json': '{}',
     'web/index.html': '静态页面', 'bin/previous.exe': '上一版程序',
+    'ssl/生成测试证书.exe': 'certificate-tool', 'ssl/key.pem': '本地测试数据',
     'bin/logs/previous.log': '上一版日志', 'dist/index.js': '旧中间代码',
     'sea-prep.blob': '原生构建中间 blob',
   })) {
@@ -42,7 +43,7 @@ async function fixture(t, options = {}) {
   elf.write('\x7fELF'); elf[4] = 2; elf[5] = 1; elf.writeUInt16LE(62, 18);
   const execPath = path.join(root, 'fixture-node.exe');
   await fs.writeFile(execPath, pe);
-  const linuxNode = path.join(root, '.cache/pockethost-build/fixture-node');
+  const linuxNode = path.join(root, '.local/cache/fixture-node');
   await fs.writeFile(linuxNode, elf);
   const cleanupAttempts = [];
   const messages = { warn: [], error: [] };
@@ -58,7 +59,12 @@ async function fixture(t, options = {}) {
     },
     './buildTools': {
       ...buildTools,
-      async linuxRuntime() { return linuxNode; },
+      async linuxRuntime(cache, work) {
+        assert.equal(cache, await fs.realpath(path.dirname(linuxNode)));
+        const runtime = path.join(work, 'fixture-node');
+        await fs.copyFile(linuxNode, runtime);
+        return runtime;
+      },
       async run(_command, args) {
         // 仅替换编译命令；目录复制、发布、归档和清理仍执行真实文件系统操作。
         if (args.includes('build')) {
@@ -100,7 +106,8 @@ async function fixture(t, options = {}) {
     path.join(root, 'scripts/build'), { platform: 'win32', arch: 'x64', execPath, version: process.version }, {
       log() {}, warn: (...args) => messages.warn.push(args.join(' ')), error: (...args) => messages.error.push(args.join(' ')),
     });
-  return { root, preserved, cleanupAttempts, messages, run: exports.runReleaseAll, staging: () => staging };
+  const deployments = path.join(root, '.local/history/deployments');
+  return { root, deployments, preserved, cleanupAttempts, messages, run: exports.runReleaseAll, staging: () => staging };
 }
 
 async function assertPreserved(tree) {
@@ -111,24 +118,26 @@ async function assertPreserved(tree) {
 }
 
 async function assertPublished(tree) {
-  const { root } = tree;
+  const { root, deployments } = tree;
+  assert.deepEqual(await fs.readdir(path.join(root, 'bin/ssl')), ['生成测试证书.exe']);
   for (const { executable } of targets.BUILD_TARGETS) assert.ok((await fs.stat(path.join(root, 'bin', executable))).size > 0);
   assert.equal(await fs.readFile(path.join(root, 'bin/logs/previous.log'), 'utf8'), '上一版日志');
-  const archives = (await fs.readdir(path.join(root, 'releases'))).filter(name => name !== 'history');
+  const archives = (await fs.readdir(deployments)).filter(name => name !== 'previous');
   assert.equal(archives.length, 1);
-  assert.equal(await fs.readFile(path.join(root, 'releases', archives[0], 'previous.exe'), 'utf8'), '上一版程序');
-  assert.equal(await fs.readFile(path.join(root, 'releases', archives[0], 'logs/previous.log'), 'utf8'), '上一版日志');
-  const verification = path.join(root, 'build-reports');
-  const records = (await fs.readdir(verification)).filter(name => name !== 'previous.log');
+  const archive = path.join(deployments, archives[0]);
+  assert.equal(await fs.readFile(path.join(archive, 'previous.exe'), 'utf8'), '上一版程序');
+  assert.equal(await fs.readFile(path.join(archive, 'logs/previous.log'), 'utf8'), '上一版日志');
+  const reports = path.join(root, '.local/reports');
+  const records = (await fs.readdir(reports)).filter(name => name !== 'previous.log');
   assert.equal(records.length, 1);
-  assert.equal(await fs.readFile(path.join(verification, records[0]), 'utf8'), '本次 Linux 验证记录');
+  assert.equal(await fs.readFile(path.join(reports, records[0]), 'utf8'), '本次 Linux 验证记录');
   await assertPreserved(tree);
 }
 
 test('双平台发布成功后清理中间产物和本次暂存，保留正式包、归档、缓存、验证及历史现场', async t => {
   const tree = await fixture(t);
   await tree.run();
-  for (const target of ['dist', 'sea-prep.blob', tree.staging()]) {
+  for (const target of ['dist', 'sea-prep.blob', '.cache', 'build-reports', 'releases', tree.staging()]) {
     await assert.rejects(fs.lstat(path.resolve(tree.root, target)), { code: 'ENOENT' });
   }
   assert.deepEqual(tree.cleanupAttempts.sort(), ['intermediates', 'staging']);
@@ -144,7 +153,7 @@ test('双平台冒烟失败时保留本次现场与中间产物，旧 bin 不变
   assert.equal(await fs.readFile(path.join(tree.staging(), 'sea.blob'), 'utf8'), 'fixture-blob');
   assert.equal(await fs.readFile(path.join(tree.staging(), 'linux-smoke.log'), 'utf8'), '本次 Linux 验证记录');
   assert.equal(await fs.readFile(path.join(tree.root, 'bin/previous.exe'), 'utf8'), '上一版程序');
-  assert.deepEqual(await fs.readdir(path.join(tree.root, 'releases')), ['history']);
+  assert.deepEqual(await fs.readdir(tree.deployments), ['previous']);
   assert.deepEqual(tree.cleanupAttempts, []);
   assert.ok(tree.messages.error.some(message => message.includes(tree.staging()) && message.includes('失败现场已保留')));
   await assertPreserved(tree);
