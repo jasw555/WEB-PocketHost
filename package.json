@@ -1,0 +1,40 @@
+{
+  "name": "pockethost",
+  "productName": "PocketHost",
+  "version": "1.0.0",
+  "description": "在同一端口托管静态站点、HTTP 反向代理和 WebSocket 消息服务。",
+  "repository": "github:jasw555/WEB-PocketHost",
+  "packageManager": "pnpm@11.25.0",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "cert:generate": "tsx scripts/generate-cert.ts",
+    "cert:renew": "tsx scripts/generate-cert.ts --force",
+    "check": "tsc --noEmit",
+    "test": "node --import tsx --test",
+    "bundle": "pnpm run check && ncc build src/index.ts -o dist --minify",
+    "sea:blob": "node --experimental-sea-config sea-config.json",
+    "release": "tsx scripts/releaseAll.ts",
+    "release:native": "pnpm test && pnpm run bundle && pnpm run sea:blob && tsx scripts/release.ts"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "http-proxy-middleware": "^3.0.11",
+    "winston": "^3.19.0",
+    "winston-daily-rotate-file": "^5.0.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.5",
+    "@types/node": "^24.10.1",
+    "@types/ws": "^8.18.1",
+    "@vercel/ncc": "^0.45.0",
+    "postject": "^1.0.0-alpha.6",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}

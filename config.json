@@ -1,0 +1,19 @@
+{
+  "port": 8080,
+  "host": "0.0.0.0",
+  "https": false,
+  "certPath": "./ssl/cert.pem",
+  "keyPath": "./ssl/key.pem",
+  "webDir": "./web",
+  "wsPath": "/ws",
+  "websocket": {
+    "heartbeatInterval": 30000,
+    "heartbeatTimeout": 10000,
+    "maxPayload": 16777216,
+    "maxBufferedAmount": 8388608
+  },
+  "proxy": [],
+  "enableWeb": true,
+  "enableWebsocket": true,
+  "spaFallbackExclude": []
+}

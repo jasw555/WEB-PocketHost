@@ -1,0 +1,96 @@
+name: PocketHost
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-x64, runner: windows-2022 }
+          - { platform: linux-x64, runner: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - run: pnpm install --frozen-lockfile
+      - name: 检查类型和测试
+        if: github.ref_type != 'tag'
+        run: |
+          pnpm run check
+          pnpm test
+        shell: bash
+      - name: 构建和验证可执行文件
+        if: github.ref_type == 'tag'
+        run: pnpm run release:native
+      - name: 生成平台压缩包
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: python scripts/packageRelease.py --platform "$PLATFORM" --tag "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref_type == 'tag'
+        with:
+          name: PocketHost-${{ matrix.platform }}
+          path: artifacts/PocketHost-*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: 发布 GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: PocketHost-*
+          merge-multiple: true
+      - name: 校验并发布附件
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          windows="PocketHost-$tag-windows-x64.zip"
+          linux="PocketHost-$tag-linux-x64.tar.gz"
+          unzip -tq "$windows"
+          tar -tzf "$linux" > /dev/null
+          sha256sum "$windows" "$linux" > SHA256SUMS.txt
+          if state=$(gh release view "$tag" --json isDraft --jq '.isDraft'); then
+            if [[ "$state" == false ]]; then
+              gh release view "$tag" --json assets --jq '.assets[].name' > published-assets.txt
+              for file in "$windows" "$linux" SHA256SUMS.txt; do grep -Fxq "$file" published-assets.txt; done
+              exit 0
+            fi
+          else
+            gh release create "$tag" --draft --verify-tag --title "PocketHost $tag" --generate-notes \
+              --notes "Windows x64 请下载 ZIP，Linux x64 请下载 tar.gz。解压即可运行，SHA256SUMS.txt 可用于校验下载文件。[使用手册](https://github.com/$GH_REPO/blob/$tag/manual.md)"
+          fi
+          gh release upload "$tag" "$windows" "$linux" SHA256SUMS.txt --clobber
+          gh release edit "$tag" --draft=false
